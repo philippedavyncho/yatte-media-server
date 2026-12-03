@@ -1,0 +1,16 @@
+{
+  "name": "yatte-media-server",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": false,
+  "description": "Backend personnel aria2 avec registre SQLite et contrôle de stockage",
+  "type": "module",
+  "engines": { "node": ">=24 <27" },
+  "scripts": {
+    "start": "node backend/server.js",
+    "test": "node scripts/run-tests.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
