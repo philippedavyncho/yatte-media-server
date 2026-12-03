@@ -7,10 +7,11 @@ export class Aria2Error extends Error {
 }
 
 export class Aria2Client {
-  constructor({ url, secret, timeoutMs = 5000 }) {
+  constructor({ url, secret, timeoutMs = 5000, fetchImpl = fetch }) {
     this.url = url;
     this.secret = secret;
     this.timeoutMs = timeoutMs;
+    this.fetchImpl = fetchImpl;
     this.sequence = 0;
   }
 
@@ -19,15 +20,20 @@ export class Aria2Client {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(this.url, {
+      const response = await this.fetchImpl(this.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id, method, params: [`token:${this.secret}`, ...params] }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Aria2Error(`aria2 RPC HTTP ${response.status}`, 'ARIA2_UNAVAILABLE');
-      const payload = await response.json();
+      let payload;
+      try { payload = await response.json(); }
+      catch {
+        if (!response.ok) throw new Aria2Error(`aria2 RPC HTTP ${response.status}`, 'ARIA2_UNAVAILABLE');
+        throw new Aria2Error('Réponse JSON-RPC aria2 invalide');
+      }
       if (payload.error) throw new Aria2Error(payload.error.message || 'Erreur aria2 RPC', String(payload.error.code));
+      if (!response.ok) throw new Aria2Error(`aria2 RPC HTTP ${response.status}`, 'ARIA2_UNAVAILABLE');
       if (payload.id !== id || !Object.hasOwn(payload, 'result')) throw new Aria2Error('Réponse aria2 RPC invalide');
       return payload.result;
     } catch (error) {

@@ -14,6 +14,7 @@ function fakeAria2() {
   const task = { gid: '0123456789abcdef', status: 'active', totalLength: '1000', completedLength: '250', downloadSpeed: '125', uploadSpeed: '0', files: [], dir: '/safe/downloads' };
   return {
     calls,
+    task,
     lists: async () => [task],
     call: async (method, params = []) => {
       calls.push([method, params]);
@@ -85,6 +86,16 @@ test('validates magnet on add and routes pause/resume/delete to aria2', async ()
   assert.ok(aria2.calls.some(([method]) => method === 'aria2.pause'));
   assert.ok(aria2.calls.some(([method]) => method === 'aria2.unpause'));
   assert.ok(aria2.calls.some(([method]) => method === 'aria2.removeDownloadResult'));
+}));
+
+test('deletes terminal aria2 errors without calling remove on a stopped task', async () => withApi(async (base, aria2, store) => {
+  aria2.task.status = 'error';
+  store.saveTask(aria2.task);
+  const response = await fetch(`${base}/api/downloads/${aria2.task.gid}`, { method: 'DELETE', headers: auth });
+  assert.equal(response.status, 204);
+  assert.equal(aria2.calls.some(([method]) => method === 'aria2.remove'), false);
+  assert.ok(aria2.calls.some(([method]) => method === 'aria2.removeDownloadResult'));
+  assert.equal(store.getTask(aria2.task.gid), null);
 }));
 
 test('rejects malformed download IDs before calling aria2', async () => withApi(async (base, aria2) => {

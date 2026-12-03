@@ -160,12 +160,15 @@ export function createApp({ aria2, apiToken, downloadDir, store = null, storageL
 
   app.delete('/api/downloads/:id', async (req, res, next) => {
     try {
-      try { await aria2.remove(req.params.id); }
-      catch (error) {
-        if (!/not found|not active/i.test(error.message)) throw error;
+      const prior = store?.getTask(req.params.id);
+      if (!prior || ['active', 'waiting', 'paused'].includes(prior.status)) {
+        try { await aria2.remove(req.params.id); }
+        catch (error) {
+          if (!/not found|not active|already removed/i.test(error.message)) throw error;
+        }
       }
       await aria2.removeResult(req.params.id).catch((error) => {
-        if (!/not found|not active/i.test(error.message)) throw error;
+        if (!/not found|not active|already removed/i.test(error.message)) throw error;
       });
       store?.removeTask(req.params.id);
       res.status(204).end();
