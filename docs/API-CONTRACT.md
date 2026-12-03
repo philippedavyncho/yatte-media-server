@@ -54,15 +54,17 @@ Renvoie `{ "item": ..., "meta": ... }` pour une vidéo, ou `{ "meta": ... }` pou
 
 ### `GET /api/v1/addon/downloads`
 
-Renvoie les tâches aria2 suivies et leur progression. Ces entrées ne sont pas des flux lisibles.
+Renvoie les tâches aria2 suivies, avec progression, vitesse instantanée et estimation du temps restant. Ces entrées ne sont pas des flux lisibles.
 
 ```json
-{"items":[{"id":"<gid>","type":"movie","name":"Titre","status":"active","progress":52.3,"totalBytes":123456}]}
+{"items":[{"id":"<gid>","type":"movie","name":"Titre","status":"active","progress":52.3,"completedBytes":64596,"totalBytes":123456,"downloadSpeedBytesPerSecond":1048576,"etaSeconds":1}]}
 ```
 
 ### `GET /api/v1/addon/downloads/:gid`
 
 Renvoie la fiche d'un téléchargement actif (`{ "item": ... }`) afin que l'addon puisse afficher son nom, son état et son pourcentage. Une tâche terminée apparaît dans la bibliothèque; les tâches absentes, terminées, supprimées ou en erreur répondent `404`.
+
+Les torrents Internet Archive sont rangés dans un sous-dossier par identifiant d'œuvre. Une nouvelle requête pour une œuvre déjà en cours reprend la tâche existante au lieu d'en créer une seconde.
 
 ### `GET|HEAD /api/v1/addon/streams/:id?expires=...&signature=...`
 

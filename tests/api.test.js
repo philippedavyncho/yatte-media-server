@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../backend/app.js';
+import { findActiveArchiveTask } from '../backend/yatte-addon-api.js';
 import { DownloadStore } from '../database/index.js';
 
 const token = 'test-api-token';
@@ -78,11 +79,19 @@ test('addon can read an active torrent detail and its progress with the read-onl
   const response = await fetch(`${base}/api/v1/addon/downloads/${aria2.task.gid}`, { headers: addonAuth });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    item: { id: aria2.task.gid, type: 'movie', name: 'Film public', status: 'active', progress: 25, totalBytes: 1000 },
+    item: { id: aria2.task.gid, type: 'movie', name: 'Film public', status: 'active', progress: 25, totalBytes: 1000, completedBytes: 250, downloadSpeedBytesPerSecond: 125, etaSeconds: 6 },
   });
   const invalid = await fetch(`${base}/api/v1/addon/downloads/not-a-gid`, { headers: addonAuth });
   assert.equal(invalid.status, 400);
 }));
+
+test('reuses an active download in the dedicated Internet Archive folder', () => {
+  const root = path.resolve('downloads');
+  const active = { gid: '0123456789abcdef', status: 'active', directory: path.join(root, 'archive-item') };
+  assert.equal(findActiveArchiveTask([active], 'archive-item', root), active);
+  assert.equal(findActiveArchiveTask([{ ...active, status: 'complete' }], 'archive-item', root), null);
+  assert.equal(findActiveArchiveTask([active], '../outside', root), null);
+});
 
 test('validates magnet on add and routes pause/resume/delete to aria2', async () => withApi(async (base, aria2) => {
   const unconfirmed = await fetch(`${base}/api/downloads`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ magnet: validMagnet }) });

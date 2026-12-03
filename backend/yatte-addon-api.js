@@ -81,6 +81,13 @@ function fileId(gid, filePath) {
   return crypto.createHash('sha256').update(`${gid}\0${filePath}`).digest('hex');
 }
 
+export function findActiveArchiveTask(tasks, identifier, downloadDir) {
+  if (!/^[\w-]{5,80}$/.test(identifier || '')) return null;
+  const archiveDir = path.resolve(downloadDir, identifier);
+  return (tasks || []).find((task) => !['complete', 'removed', 'error'].includes(task.status)
+    && path.resolve(task.directory || '') === archiveDir) || null;
+}
+
 function inspectEpisode(name) {
   const match = SERIES_PATTERN.exec(name.replace(/\.[^.]+$/, ''));
   if (!match) return null;
@@ -216,6 +223,10 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageL
         status: task.status,
         progress: task.total_bytes ? Math.round(task.completed_bytes / task.total_bytes * 10000) / 100 : 0,
         totalBytes: task.total_bytes,
+        completedBytes: task.completed_bytes,
+        downloadSpeedBytesPerSecond: task.download_speed,
+        etaSeconds: task.download_speed > 0 && task.total_bytes >= task.completed_bytes
+          ? Math.ceil((task.total_bytes - task.completed_bytes) / task.download_speed) : null,
       }));
       if (req.path.endsWith('/downloads')) return res.json({ items: downloads });
       res.json({ items: filtered.map(({ _path, _gid, _index, ...item }) => item) });
@@ -244,6 +255,10 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageL
         status: task.status,
         progress: totalBytes ? Math.round(completedBytes / totalBytes * 10000) / 100 : 0,
         totalBytes,
+        completedBytes,
+        downloadSpeedBytesPerSecond: Number(task.download_speed || 0),
+        etaSeconds: Number(task.download_speed || 0) > 0 && totalBytes >= completedBytes
+          ? Math.ceil((totalBytes - completedBytes) / Number(task.download_speed)) : null,
       } });
     } catch (error) { next(error); }
   });
@@ -310,9 +325,16 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageL
       .find((entry) => entry.filename === wantedName
         && path.relative(path.resolve(downloadDir), entry._path).split(path.sep)[0] === identifier);
     if (existing) return existing;
-    const base64Torrent = await archiveTorrent(identifier, torrent.name);
-    await assertStorageAvailable(downloadDir, store, storageLimits, Number(selectedVideo.size || 0));
-    const gid = await aria2.addTorrent(base64Torrent, { dir: downloadDir });
+    const archiveDir = path.resolve(downloadDir, identifier);
+    await refreshTaskState();
+    const existingTask = findActiveArchiveTask(store?.listTasks(), identifier, downloadDir);
+    let gid = existingTask?.gid;
+    if (!gid) {
+      const base64Torrent = await archiveTorrent(identifier, torrent.name);
+      await assertStorageAvailable(downloadDir, store, storageLimits, Number(selectedVideo.size || 0));
+      await fs.mkdir(archiveDir, { recursive: true });
+      gid = await aria2.addTorrent(base64Torrent, { dir: archiveDir });
+    }
     let task = await aria2.call('aria2.tellStatus', [gid, TASK_KEYS]);
     store?.saveTask(task, 'torrent');
     if (Number(task.totalLength || 0) > 0) {
@@ -329,7 +351,8 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageL
     }
     const entries = await completedVideoEntries(store, downloadDir, streamBaseUrl || 'http://127.0.0.1', streamSecret);
     const filename = path.basename(requestedFile);
-    const video = entries.find((entry) => entry.filename === filename);
+    const video = entries.find((entry) => entry.filename === filename
+      && path.relative(path.resolve(downloadDir), entry._path).split(path.sep)[0] === identifier);
     if (!video) throw new Error('Le téléchargement est terminé, mais le fichier vidéo n’a pas été reconnu.');
     return video;
   }
