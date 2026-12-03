@@ -60,6 +60,10 @@ Renvoie les tâches aria2 suivies et leur progression. Ces entrées ne sont pas 
 {"items":[{"id":"<gid>","type":"movie","name":"Titre","status":"active","progress":52.3,"totalBytes":123456}]}
 ```
 
+### `GET /api/v1/addon/downloads/:gid`
+
+Renvoie la fiche d'un téléchargement actif (`{ "item": ... }`) afin que l'addon puisse afficher son nom, son état et son pourcentage. Une tâche terminée apparaît dans la bibliothèque; les tâches absentes, terminées, supprimées ou en erreur répondent `404`.
+
 ### `GET|HEAD /api/v1/addon/streams/:id?expires=...&signature=...`
 
 URL autonome signée HMAC, valable six heures. Elle n’expose pas le jeton addon et ne nécessite pas d’en-tête Authorization du lecteur Stremio. Le serveur revérifie l’existence, l’intégrité et l’achèvement du fichier.

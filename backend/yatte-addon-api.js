@@ -225,6 +225,28 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageL
   app.get('/api/v1/addon/health', (_req, res) => res.json({ status: 'ok', service: 'yatte-media-server-addon-api', version: 1 }));
   app.get('/api/v1/addon/library', list);
   app.get('/api/v1/addon/downloads', list);
+  app.get('/api/v1/addon/downloads/:gid', async (req, res, next) => {
+    try {
+      if (!/^[a-f\d]{16}$/i.test(req.params.gid)) {
+        return res.status(400).json({ error: { code: 'INVALID_ID', message: 'Identifiant aria2 invalide' } });
+      }
+      await refreshTaskState();
+      const task = (store?.listTasks() || []).find((item) => item.gid === req.params.gid);
+      if (!task || ['complete', 'removed', 'error'].includes(task.status)) {
+        return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Téléchargement actif introuvable' } });
+      }
+      const totalBytes = Number(task.total_bytes || 0);
+      const completedBytes = Number(task.completed_bytes || 0);
+      res.json({ item: {
+        id: task.gid,
+        type: task.files.some((file) => SERIES_PATTERN.test(path.basename(file.path || ''))) ? 'series' : 'movie',
+        name: task.name,
+        status: task.status,
+        progress: totalBytes ? Math.round(completedBytes / totalBytes * 10000) / 100 : 0,
+        totalBytes,
+      } });
+    } catch (error) { next(error); }
+  });
   app.get('/api/v1/addon/library/:fileId', async (req, res, next) => {
     try {
       const entries = await completedVideoEntries(store, downloadDir, streamBaseUrl || `${req.protocol}://${req.get('host')}`, streamSecret);

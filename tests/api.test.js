@@ -7,6 +7,7 @@ import { createApp } from '../backend/app.js';
 import { DownloadStore } from '../database/index.js';
 
 const token = 'test-api-token';
+const addonToken = 'test-addon-token';
 const validMagnet = `magnet:?xt=urn:btih:${'b'.repeat(40)}`;
 
 function fakeAria2() {
@@ -41,7 +42,7 @@ async function withApi(run, limits = { maxStorageBytes: 100 * 1024 ** 3, minFree
   await fs.mkdir(downloadDir);
   const store = new DownloadStore(path.join(root, 'state', 'yatte.sqlite'));
   const server = await new Promise((resolve) => {
-    const listening = createApp({ aria2, apiToken: token, downloadDir, store, storageLimits: limits }).listen(0, '127.0.0.1', () => resolve(listening));
+    const listening = createApp({ aria2, apiToken: token, addonToken, downloadDir, store, storageLimits: limits }).listen(0, '127.0.0.1', () => resolve(listening));
   });
   try { await run(`http://127.0.0.1:${server.address().port}`, aria2, store); }
   finally {
@@ -52,6 +53,7 @@ async function withApi(run, limits = { maxStorageBytes: 100 * 1024 ** 3, minFree
 }
 
 const auth = { authorization: `Bearer ${token}` };
+const addonAuth = { authorization: `Bearer ${addonToken}` };
 
 test('requires API bearer token', async () => withApi(async (base) => {
   const response = await fetch(`${base}/api/status`);
@@ -69,6 +71,17 @@ test('reports status and calculated task progress', async () => withApi(async (b
   const storage = await fetch(`${base}/api/storage`, { headers: auth });
   assert.equal(storage.status, 200);
   assert.ok((await storage.json()).storage.availableBytes > 0);
+}));
+
+test('addon can read an active torrent detail and its progress with the read-only token', async () => withApi(async (base, aria2) => {
+  aria2.task.bittorrent = { info: { name: 'Film public' } };
+  const response = await fetch(`${base}/api/v1/addon/downloads/${aria2.task.gid}`, { headers: addonAuth });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    item: { id: aria2.task.gid, type: 'movie', name: 'Film public', status: 'active', progress: 25, totalBytes: 1000 },
+  });
+  const invalid = await fetch(`${base}/api/v1/addon/downloads/not-a-gid`, { headers: addonAuth });
+  assert.equal(invalid.status, 400);
 }));
 
 test('validates magnet on add and routes pause/resume/delete to aria2', async () => withApi(async (base, aria2) => {
