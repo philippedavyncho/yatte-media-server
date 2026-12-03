@@ -2,9 +2,73 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
+import { validateTorrentBase64 } from '../torrent-engine/validate-source.js';
+import { assertStorageAvailable } from './storage.js';
 
-const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.ts', '.m2ts']);
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.ogv', '.ts', '.m2ts']);
 const SERIES_PATTERN = /^(.*?)[ ._-]+(?:s(\d{1,2})e(\d{1,3})|(\d{1,2})x(\d{1,3}))(.*)$/i;
+const PUBLIC_DOMAIN_LICENSES = new Set([
+  'https://creativecommons.org/publicdomain/mark/1.0/',
+  'http://creativecommons.org/publicdomain/mark/1.0/',
+  'https://creativecommons.org/publicdomain/zero/1.0/',
+  'http://creativecommons.org/publicdomain/zero/1.0/',
+]);
+const ARCHIVE_VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.ogv', '.ts', '.m2ts']);
+const TASK_KEYS = ['gid', 'status', 'totalLength', 'completedLength', 'downloadSpeed', 'uploadSpeed', 'errorCode', 'errorMessage', 'dir', 'files', 'bittorrent'];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function verifyPublicDomainSignature(identifier, videoFile, expires, signature, secret) {
+  if (!/^[\w-]{5,80}$/.test(identifier || '') || typeof videoFile !== 'string' || videoFile.length > 1024
+    || !/^\d{10}$/.test(expires || '') || !/^[\w-]{43}$/.test(signature || '') || !secret) return false;
+  const expiry = Number(expires);
+  const now = Math.floor(Date.now() / 1000);
+  if (expiry < now || expiry > now + 6 * 60 * 60 + 60) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${identifier}.${videoFile}.${expires}`).digest('base64url');
+  const left = Buffer.from(expected);
+  const right = Buffer.from(signature);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+async function archiveJson(identifier) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
+      headers: { accept: 'application/json' }, signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Internet Archive a répondu ${response.status}`);
+    const text = await response.text();
+    if (Buffer.byteLength(text) > 8 * 1024 * 1024) throw new Error('Métadonnées Internet Archive trop volumineuses.');
+    return JSON.parse(text);
+  } finally { clearTimeout(timer); }
+}
+
+async function archiveTorrent(identifier, filename) {
+  const parts = filename.split('/');
+  if (parts.some((part) => !part || part === '.' || part === '..')) throw new Error('Fichier torrent Internet Archive invalide.');
+  const encodedPath = parts.map(encodeURIComponent).join('/');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(`https://archive.org/download/${encodeURIComponent(identifier)}/${encodedPath}`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Torrent Internet Archive indisponible (${response.status}).`);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Torrent Internet Archive vide.');
+    const chunks = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new Error('Fichier torrent Internet Archive supérieur à 2 Mio.');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return validateTorrentBase64(Buffer.concat(chunks).toString('base64'));
+  } finally { clearTimeout(timer); }
+}
 
 function safeFilePath(file, downloadDir) {
   const full = path.resolve(file.path);
@@ -53,6 +117,7 @@ export function verifyStreamSignature(id, expires, signature, secret) {
 
 export async function completedVideoEntries(store, downloadDir, baseUrl, streamSecret) {
   const items = [];
+  const seenPaths = new Set();
   for (const task of store?.listTasks() || []) {
     if (task.status !== 'complete') continue;
     for (const [index, file] of task.files.entries()) {
@@ -66,8 +131,11 @@ export async function completedVideoEntries(store, downloadDir, baseUrl, streamS
         const realPath = await fs.realpath(fullPath);
         const relative = path.relative(path.resolve(downloadDir), realPath);
         if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) continue;
+        const pathKey = process.platform === 'win32' ? realPath.toLocaleLowerCase('en-US') : realPath;
+        if (seenPaths.has(pathKey)) continue;
         const stat = await fs.stat(realPath);
         if (!stat.isFile() || stat.size < length) continue;
+        seenPaths.add(pathKey);
         const filename = path.basename(realPath);
         const parsed = inspectEpisode(filename);
         const streamUrl = signStreamUrl(baseUrl, id, streamSecret);
@@ -102,10 +170,11 @@ function formatBytes(value) {
   return `${size.toFixed(unit ? 1 : 0)} ${units[unit]}`;
 }
 
-export function registerYatteAddonApi(app, { aria2, store, downloadDir, addonToken, streamSecret, streamBaseUrl }) {
+export function registerYatteAddonApi(app, { aria2, store, downloadDir, storageLimits = { maxStorageBytes: Number.MAX_SAFE_INTEGER, minFreeBytes: 0 }, addonToken, streamSecret, streamBaseUrl }) {
   if (!addonToken) return;
   let lastTaskSync = 0;
   let taskSyncInFlight;
+  const publicDomainDownloads = new Map();
 
   async function refreshTaskState() {
     if (!aria2 || Date.now() - lastTaskSync < 5000) return;
@@ -178,6 +247,70 @@ export function registerYatteAddonApi(app, { aria2, store, downloadDir, addonTok
   });
 
   app.route('/api/v1/addon/streams/:fileId').get((req, res, next) => sendVideo(req, res, next, store, downloadDir)).head((req, res, next) => sendVideo(req, res, next, store, downloadDir));
+  app.route('/api/v1/addon/public-domain/:identifier').get(handlePublicDomainStream).head(handlePublicDomainStream);
+
+  async function handlePublicDomainStream(req, res, next) {
+    try {
+      const { identifier } = req.params;
+      const requestedFile = req.query.file;
+      const key = `${identifier}\0${requestedFile}`;
+      let pending = publicDomainDownloads.get(key);
+      if (!pending) {
+        if (publicDomainDownloads.size >= 2) throw new Error('Deux téléchargements domaine public sont déjà en cours. Réessayez plus tard.');
+        pending = startPublicDomainDownload(identifier, requestedFile);
+        publicDomainDownloads.set(key, pending);
+        pending.finally(() => publicDomainDownloads.delete(key)).catch(() => {});
+      }
+      const video = await pending;
+      if (res.destroyed) return;
+      req.params.fileId = video.id;
+      await sendVideo(req, res, next, store, downloadDir);
+    } catch (error) { next(error); }
+  }
+
+  async function startPublicDomainDownload(identifier, requestedFile) {
+    if (!aria2 || !/^[\w-]{5,80}$/.test(identifier || '') || typeof requestedFile !== 'string') {
+      throw new Error('Source Internet Archive invalide.');
+    }
+    const item = await archiveJson(identifier);
+    const metadata = item?.metadata;
+    if (metadata?.identifier !== identifier || metadata?.mediatype !== 'movies'
+      || !PUBLIC_DOMAIN_LICENSES.has(String(metadata.licenseurl || '').toLowerCase())) {
+      throw new Error('Cette œuvre n’est pas déclarée domaine public dans les métadonnées Internet Archive.');
+    }
+    const files = Array.isArray(item.files) ? item.files : [];
+    const selectedVideo = files.find((file) => file.name === requestedFile
+      && ARCHIVE_VIDEO_EXTENSIONS.has(path.extname(file.name).toLowerCase()));
+    const torrent = files.find((file) => typeof file.name === 'string' && file.name.toLowerCase().endsWith('.torrent'));
+    if (!selectedVideo || !torrent) throw new Error('Torrent ou fichier vidéo absent de cet élément Internet Archive.');
+    const wantedName = path.basename(requestedFile);
+    const existing = (await completedVideoEntries(store, downloadDir, streamBaseUrl || 'http://127.0.0.1', streamSecret))
+      .find((entry) => entry.filename === wantedName
+        && path.relative(path.resolve(downloadDir), entry._path).split(path.sep)[0] === identifier);
+    if (existing) return existing;
+    const base64Torrent = await archiveTorrent(identifier, torrent.name);
+    await assertStorageAvailable(downloadDir, store, storageLimits, Number(selectedVideo.size || 0));
+    const gid = await aria2.addTorrent(base64Torrent, { dir: downloadDir });
+    let task = await aria2.call('aria2.tellStatus', [gid, TASK_KEYS]);
+    store?.saveTask(task, 'torrent');
+    if (Number(task.totalLength || 0) > 0) {
+      try { await assertStorageAvailable(downloadDir, store, storageLimits, Number(task.totalLength), gid); }
+      catch (error) { await aria2.pause(gid).catch(() => {}); throw error; }
+    }
+    const startedAt = Date.now();
+    while (task.status !== 'complete') {
+      if (task.status === 'error' || task.status === 'removed') throw new Error(task.errorMessage || 'Téléchargement Internet Archive interrompu.');
+      if (Date.now() - startedAt > 12 * 60 * 60 * 1000) throw new Error('Le téléchargement dépasse le délai maximal de 12 heures.');
+      await sleep(1500);
+      task = await aria2.call('aria2.tellStatus', [gid, TASK_KEYS]);
+      store?.saveTask(task, 'torrent');
+    }
+    const entries = await completedVideoEntries(store, downloadDir, streamBaseUrl || 'http://127.0.0.1', streamSecret);
+    const filename = path.basename(requestedFile);
+    const video = entries.find((entry) => entry.filename === filename);
+    if (!video) throw new Error('Le téléchargement est terminé, mais le fichier vidéo n’a pas été reconnu.');
+    return video;
+  }
 }
 
 async function sendVideo(req, res, next, store, downloadDir) {
@@ -235,5 +368,5 @@ async function findCompletedVideoEntry(store, downloadDir, targetId) {
 }
 
 function mimeType(filename) {
-  return ({ '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.ts': 'video/mp2t', '.m2ts': 'video/mp2t' })[path.extname(filename).toLowerCase()] || 'application/octet-stream';
+  return ({ '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.ogv': 'video/ogg', '.ts': 'video/mp2t', '.m2ts': 'video/mp2t' })[path.extname(filename).toLowerCase()] || 'application/octet-stream';
 }

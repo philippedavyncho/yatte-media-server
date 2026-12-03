@@ -43,7 +43,7 @@ Les variables sont facultatives sauf si vous souhaitez remplacer les valeurs par
 | `YATTE_HOST` | `127.0.0.1` | Interface d'Ã©coute; garder localhost sauf nÃ©cessitÃ© rÃ©seau |
 | `YATTE_PORT` | `8787` | Port de l'API et des flux |
 | `YATTE_API_TOKEN` | gÃ©nÃ©rÃ© au dÃ©marrage | Jeton de l'interface d'administration |
-| `YATTE_ADDON_TOKEN` | vide | Jeton dÃ©diÃ© en lecture seule pour l'addon |
+| `YATTE_ADDON_TOKEN` | vide | Jeton dÃ©diÃ© pour l'API addon et les flux domaine public signÃ©s |
 | `YATTE_DOWNLOAD_DIR` | `data/downloads` | Dossier des contenus |
 | `YATTE_STATE_DIR` | `data/aria2` | Session aria2 et base SQLite |
 | `MAX_CONCURRENT_DOWNLOADS` | `2` | TÃ¢ches simultanÃ©es, maximum 8 |
@@ -55,7 +55,7 @@ Pour accÃ©der au serveur depuis un autre appareil du rÃ©seau local, configur
 ## API
 
 - API d'administration protÃ©gÃ©e par `YATTE_API_TOKEN`
-- API addon en lecture seule protÃ©gÃ©e par `YATTE_ADDON_TOKEN`
+- API addon limitÃ©e Ã  la bibliothÃ¨que et aux torrents Internet Archive dÃ©clarÃ©s domaine public, protÃ©gÃ©e par `YATTE_ADDON_TOKEN`
 - Flux vidÃ©o signÃ©s avec prise en charge de `HEAD`, `Range` et `206 Partial Content`
 - Le port aria2 JSON-RPC reste liÃ© Ã  `127.0.0.1` et utilise un secret distinct
 

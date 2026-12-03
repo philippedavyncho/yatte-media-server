@@ -3,7 +3,7 @@ import express from 'express';
 import { Aria2Error } from '../torrent-engine/aria2-client.js';
 import { validateMagnet, validateTorrentBase64 } from '../torrent-engine/validate-source.js';
 import { assertStorageAvailable, inspectStorage } from './storage.js';
-import { registerYatteAddonApi, verifyStreamSignature } from './yatte-addon-api.js';
+import { registerYatteAddonApi, verifyPublicDomainSignature, verifyStreamSignature } from './yatte-addon-api.js';
 
 const TASK_KEYS = ['gid', 'status', 'totalLength', 'completedLength', 'downloadSpeed', 'uploadSpeed', 'errorCode', 'errorMessage', 'dir', 'files', 'bittorrent'];
 
@@ -50,6 +50,14 @@ export function createApp({ aria2, apiToken, downloadDir, store = null, storageL
       if (!valid) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Lien de lecture expiré ou invalide' } });
       res.set('cache-control', 'private, no-store');
       req.yatteSignedStream = true;
+      return next();
+    }
+    const publicDomainStream = /^\/api\/v1\/addon\/public-domain\/([\w-]{5,80})$/.exec(req.path);
+    if (publicDomainStream && ['GET', 'HEAD'].includes(req.method)) {
+      const valid = verifyPublicDomainSignature(publicDomainStream[1], req.query.file, req.query.expires, req.query.signature, addonToken);
+      if (!valid) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Lien de téléchargement domaine public invalide ou expiré' } });
+      res.set('cache-control', 'private, no-store');
+      req.yatteSignedPublicDomainStream = true;
       return next();
     }
     const token = req.path.startsWith('/api/v1/addon/') ? addonToken : apiToken;
@@ -164,7 +172,7 @@ export function createApp({ aria2, apiToken, downloadDir, store = null, storageL
     } catch (error) { next(error); }
   });
 
-  registerYatteAddonApi(app, { aria2, store, downloadDir, addonToken, streamSecret, streamBaseUrl });
+  registerYatteAddonApi(app, { aria2, store, downloadDir, storageLimits, addonToken, streamSecret, streamBaseUrl });
 
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route introuvable' } }));
   app.use((error, _req, res, _next) => {

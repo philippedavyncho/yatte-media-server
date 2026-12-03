@@ -1,6 +1,6 @@
 # Contrat API Yatte Media Server v1
 
-L’addon utilise cette API en lecture seule. Les routes d’administration `/api/downloads` et l’interface aria2 ne sont jamais appelées avec le jeton addon.
+L'addon utilise les routes bibliothèque et santé en lecture seule. Une URL de lecture Internet Archive signée constitue une action séparée : lorsqu'un utilisateur sélectionne ce flux, le serveur revalide les métadonnées publiques, ajoute le torrent à aria2 et sert le fichier une fois terminé. Les routes d'administration `/api/downloads` et l'interface aria2 ne sont jamais appelées avec le jeton addon.
 
 ## Authentification et réseau
 
@@ -20,6 +20,10 @@ Les serveurs exposés à un hébergement public doivent utiliser HTTPS. L’addo
 ```json
 {"status":"ok","service":"yatte-media-server-addon-api","version":1}
 ```
+
+### `GET|HEAD /api/v1/addon/public-domain/:identifier?file=<nom>&expires=<epoch>&signature=<hmac>`
+
+Cette route accepte uniquement des liens HMAC valides générés par l'addon. Elle revalide l'identifiant, le type `movies`, le fichier vidéo et une déclaration Internet Archive Public Domain Mark 1.0 ou CC0 avant de récupérer le torrent. La lecture commence quand aria2 a terminé le fichier. Deux téléchargements de cette route peuvent être actifs simultanément.
 
 ### `GET /api/v1/addon/library?type=movie|series&search=<texte>`
 
@@ -58,7 +62,7 @@ Renvoie les tâches aria2 suivies et leur progression. Ces entrées ne sont pas 
 
 ### `GET|HEAD /api/v1/addon/streams/:id?expires=...&signature=...`
 
-URL autonome signée HMAC, valable six heures. Elle n’expose pas le jeton read-only et ne nécessite pas d’en-tête Authorization du lecteur Stremio. Le serveur revérifie l’existence, l’intégrité et l’achèvement du fichier.
+URL autonome signée HMAC, valable six heures. Elle n’expose pas le jeton addon et ne nécessite pas d’en-tête Authorization du lecteur Stremio. Le serveur revérifie l’existence, l’intégrité et l’achèvement du fichier.
 
 Le flux répond à `HEAD`, `GET` et à une plage simple `Range: bytes=start-end` ou suffixe. Les plages valides renvoient `206`, `Content-Range`, `Accept-Ranges`, `Content-Length` et le type MIME; une plage invalide renvoie `416`.
 
@@ -68,7 +72,7 @@ Ajouter à l’environnement Termux (`$HOME/.yatte/.env`) :
 
 ```sh
 YATTE_HOST=0.0.0.0
-YATTE_ADDON_TOKEN=<jeton distinct, aléatoire, lecture seule>
+YATTE_ADDON_TOKEN=<jeton distinct et aléatoire pour l'addon>
 YATTE_STREAM_SECRET=<secret aléatoire stable recommandé>
 YATTE_STREAM_BASE_URL=https://media.example
 ```

@@ -36,6 +36,7 @@ export async function startServer() {
     '--rpc-secret=' + rpcSecret, '--rpc-allow-origin-all=false',
     '--continue=true', '--input-file=' + sessionFile, '--save-session=' + sessionFile,
     '--save-session-interval=30', '--force-save=true', '--rpc-save-upload-metadata=true',
+    '--seed-time=0',
     '--dir=' + config.downloadDir, '--max-concurrent-downloads=' + config.maxConcurrent,
     '--summary-interval=0', '--console-log-level=warn',
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });

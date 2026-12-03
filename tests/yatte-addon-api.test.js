@@ -1,15 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../backend/app.js';
 import { DownloadStore } from '../database/index.js';
-import { completedVideoEntries } from '../backend/yatte-addon-api.js';
+import { completedVideoEntries, verifyPublicDomainSignature } from '../backend/yatte-addon-api.js';
 
 const adminToken = 'admin-token';
 const addonToken = 'read-only-token';
 const streamSecret = 'a-long-test-secret-used-to-sign-local-streams';
+
+test('public-domain stream signatures bind the Internet Archive item and selected video file', () => {
+  const identifier = 'public-domain-film';
+  const videoFile = 'Film.mp4';
+  const expires = String(Math.floor(Date.now() / 1000) + 60);
+  const signature = crypto.createHmac('sha256', addonToken).update(`${identifier}.${videoFile}.${expires}`).digest('base64url');
+  assert.equal(verifyPublicDomainSignature(identifier, videoFile, expires, signature, addonToken), true);
+  assert.equal(verifyPublicDomainSignature(identifier, 'Other.mp4', expires, signature, addonToken), false);
+  assert.equal(verifyPublicDomainSignature(identifier, videoFile, expires, signature, 'wrong-token'), false);
+});
 
 test('read-only Yatte addon API hides incomplete files and serves signed byte ranges', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yatte-addon-api-'));
@@ -21,6 +32,11 @@ test('read-only Yatte addon API hides incomplete files and serves signed byte ra
   const videoSize = (await fs.stat(videoPath)).size;
   store.saveTask({
     gid: '0123456789abcdef', status: 'complete', totalLength: String(videoSize), completedLength: String(videoSize), downloadSpeed: '0', dir: downloadDir,
+    files: [{ path: videoPath, length: String(videoSize), completedLength: String(videoSize), selected: 'true' }],
+    bittorrent: { info: { name: 'Authorized Sample.mp4' } },
+  }, 'torrent');
+  store.saveTask({
+    gid: '3123456789abcdef', status: 'complete', totalLength: String(videoSize), completedLength: String(videoSize), downloadSpeed: '0', dir: downloadDir,
     files: [{ path: videoPath, length: String(videoSize), completedLength: String(videoSize), selected: 'true' }],
     bittorrent: { info: { name: 'Authorized Sample.mp4' } },
   }, 'torrent');
